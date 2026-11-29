@@ -1,0 +1,11 @@
+comparison,metric,mean_diff,folds_candidate_better
+k4 vs k1,brier,-2.6414915919303893e-05,17
+k4 vs k1,brier_skill,0.001539617551183845,17
+k4 vs k1,log_loss,-0.0002442082762718201,15
+k4 vs k1,roc_auc,0.007538348871537175,16
+k4 vs k1,pr_auc,0.005429319328704193,17
+k4_no_commute vs k4,brier,-2.779342234134674e-05,14
+k4_no_commute vs k4,brier_skill,0.0014585574521609158,14
+k4_no_commute vs k4,log_loss,0.0001851475238800049,13
+k4_no_commute vs k4,roc_auc,0.005840966212140657,15
+k4_no_commute vs k4,pr_auc,0.009841604248121616,20
