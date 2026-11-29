@@ -21,9 +21,10 @@ What each model actually receives, one row per household-week. "Columns" are the
 
 | Model | Script / data | Features (processed columns) | Network inputs |
 | --- | --- | --- | --- |
-| Logistic regression | `src/baseline_logistic_regression_torch.py` on `data/processed/` (original zip: 444 households, 125 move-outs) | 9 numeric + `site` = 10 | **11** |
-| FFNN 16-8 | `src/ffnn.py` on `data/processed/` (same) | same 10 | **11** |
-| TDNN, window `k` | `src/tdnn.py` on `data/processed/tdnn/` (2026-11-15 snapshot: 563 households, 176 move-outs) | 4·k lags + 8 static + `site` | **4·k + 11** → 15 at k = 1, 27 at k = 4 |
+| Logistic regression (final) | `src/tdnn.py`, experiment `logistic`, on `data/processed/tdnn/` (2026-11-15 snapshot: 563 households, 176 move-outs) | 9 numeric + `site` = 10, plus `delinquent_missing` | **12** |
+| FFNN 16-8 (final) | `src/tdnn.py`, experiment `ffnn` (same data) | same | **12** |
+| TDNN, window `k` | `src/tdnn.py`, experiments `k1`, `k4`, `k4_no_commute` (same data) | 4·k lags + 8 static + `site` | **4·k + 11** → 15 at k = 1, 27 at k = 4 |
+| *Midterm LR / FFNN (superseded)* | `src/baseline_logistic_regression_torch.py`, `src/ffnn.py` on `data/processed/` (original zip: 444 households, 125 move-outs) | 10 | 11 (no `delinquent_missing`) |
 
 ### TDNN inputs, and how they grow with `k`
 
@@ -40,13 +41,13 @@ What each model actually receives, one row per household-week. "Columns" are the
 - Weeks before move-in have no history: money lags are 0, `delinquent` lags 0 (blank stays blank for no-rent households), and `history_weeks = min(week_index, 4)` tells the model how many lags are real.
 - Fill and scale (fit on training households only): blanks get the training median, then each column is standardized. **One scaler per billing signal, fit on `_lag1` and shared by all its lags**, so a $90 drop means the same in any week.
 - Commute ablation (`k4_no_commute`): drops `work_drive_min` → 26 inputs.
-- Compared with LR/FFNN, the TDNN adds `paid_this_week` and `billed_this_week` lags, lags beyond 1, `history_weeks`, and `delinquent_missing`. Its k = 1 control is therefore the FFNN's 11 inputs + 4.
+- The final LR and FFNN use the TDNN pipeline with only the `outstanding` and `delinquent` delay lines at k = 1, no `history_weeks`, and the same `delinquent_missing` flag: 12 inputs. TDNN k = 1 adds `paid_this_week_lag1`, `billed_this_week_lag1`, and `history_weeks` (15); k = 4 adds lags 2–4 of all four signals (27).
 
 ## Model Features
 
-The first 10 rows are the features of the logistic regression and FFNN; the TDNN uses all 10 **plus the 4 rows marked TDNN only** (14 features → 15 inputs at k = 1, because `site` becomes 2 one-hot columns; each extra lag week adds 4). The processed file holds raw values. Filling blanks and scaling happen in the **model pipeline**, fit on the training households of each fold only (PRE-4): numeric blanks get the **training median**, then `StandardScaler`; `site` is one-hot encoded. No `log1p` and no `_missing` indicators are applied in the LR/FFNN code (both were suggestions [S] that weren't implemented); the TDNN adds only `delinquent_missing`.
+The first 10 rows are the features of the logistic regression and FFNN; in the final run they also get `delinquent_missing` (12 inputs). The TDNN uses all of these **plus the 3 rows marked TDNN only** (15 inputs at k = 1, because `site` becomes 2 one-hot columns; each extra lag week adds 4). The processed file holds raw values. Filling blanks and scaling happen in the **model pipeline**, fit on the training households of each fold only (PRE-4): numeric blanks get the **training median**, then `StandardScaler`; `site` is one-hot encoded. No `log1p` is applied anywhere, and the only missing-value indicator is `delinquent_missing` (the `_missing` flags for every feature were a suggestion [S] that wasn't implemented).
 
-**Feature budget:** 10 features for LR/FFNN, 14 for the TDNN (the TDNN data has 176 move-outs). The provider's README (limitation 7) says 125 move-outs support roughly 6–12 covariates before overfitting, so every column has to earn its place: no banded copies of a raw column, no two measures of the same route. [T]
+**Feature budget:** 10 features for LR/FFNN and 13 for the TDNN, each plus the `delinquent_missing` flag (the final data has 176 move-outs). The provider's README (limitation 7) says 125 move-outs support roughly 6–12 covariates before overfitting, so every column has to earn its place: no banded copies of a raw column, no two measures of the same route. [T]
 
 | Column                     | Description                                      | Type                         | Known at prediction time?                | Logistic regression encoding | Feed-forward NN encoding | Status / Notes                                                                                                                                                                                                                                                                                 |
 | -------------------------- | ------------------------------------------------ | ---------------------------- | ---------------------------------------- | ---------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -63,7 +64,7 @@ The first 10 rows are the features of the logistic regression and FFNN; the TDNN
 | `paid_this_week_lag1`      | Amount paid in the previous week (lags 2–4 too: `_lag2..4`) | float, no blanks (0 before move-in) | yes | — (not used) | — (not used) | **TDNN only.** Built by `preprocess_tdnn.py` from `paid_this_week` shifted 1–4 weeks within household. TDNN encoding: standardize with the `_lag1` scaler shared by all its lags. Movers' payments fall in the weeks before they leave ($249 → $43). |
 | `billed_this_week_lag1`    | Amount billed in the previous week (lags 2–4 too: `_lag2..4`) | float, no blanks (0 before move-in) | yes | — (not used) | — (not used) | **TDNN only.** Same construction and scaling as `paid_this_week_lag1`. The same-week value is never an input (move-out weeks carry refunds). |
 | `history_weeks`            | How many real past weeks the lag window holds: `min(week_index, 4)` | int 0–4 | yes | — (not used) | — (not used) | **TDNN only.** Lets the model tell "no history yet" (lags filled with 0 before move-in) from "paid $0". TDNN encoding: standardize. |
-| `delinquent_missing`       | 1 if `delinquent_lag1` is blank (no rent on file) | 0/1; 1 for 86 households (2026-11-15 snapshot) | yes | — (not used) | — (not used) | **TDNN only**, created in `tdnn.py` (not stored in the model table). Needed because the training median of `delinquent` is 1, so a plain median fill would mark every no-rent household delinquent. TDNN encoding: as-is 0/1. |
+| `delinquent_missing`       | 1 if `delinquent_lag1` is blank (no rent on file) | 0/1; 1 for 86 households (2026-11-15 snapshot) | yes | as-is 0/1 (final run) | as-is 0/1 (final run) | **All final models** (LR, FFNN, TDNN), created in `tdnn.py` (not stored in the model table); the midterm LR/FFNN didn't have it. Needed because the training median of `delinquent` is 1, so a plain median fill would mark every no-rent household delinquent. TDNN encoding: as-is 0/1. |
 
 Blank counts in the first 10 rows are among the 444 households of the original zip (the LR/FFNN data). The TDNN-only rows describe the 2026-11-15 snapshot (563 households).
 

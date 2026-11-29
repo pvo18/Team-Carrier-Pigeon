@@ -47,15 +47,26 @@ MAX_EPOCHS = 200
 PATIENCE = 20 # stop after 20 epochs with no validation improvement
 
 
-# each experiment = a window size k plus any static columns to leave out
+# billing signals the original logistic regression and FFNN used (lag 1 only)
+BASE_SIGNALS = ["outstanding", "delinquent"]
+
+# each experiment = window size k, which billing signals get delay lines, static columns to leave out,
+# hidden layers (() = no hidden layer = logistic regression), and the results folder it writes to
 EXPERIMENTS = {
-    "k1": {"k": 1, "drop": []},
-    "k4": {"k": 4, "drop": []},
-    "k4_no_commute": {"k": 4, "drop": ["work_drive_min"]},  # the proposal's commute ablation
+    "logistic": {"k": 1, "signals": BASE_SIGNALS, "drop": ["history_weeks"], "hidden": (), "folder": "baseline"},
+    "ffnn": {"k": 1, "signals": BASE_SIGNALS, "drop": ["history_weeks"], "hidden": (16, 8), "folder": "ffnn"},
+    "k1": {"k": 1, "signals": TIME_VARYING, "drop": [], "hidden": (16, 8), "folder": "tdnn"},
+    "k4": {"k": 4, "signals": TIME_VARYING, "drop": [], "hidden": (16, 8), "folder": "tdnn"},
+    "k4_no_commute": {"k": 4, "signals": TIME_VARYING, "drop": ["work_drive_min"], "hidden": (16, 8), "folder": "tdnn"},  # the proposal's commute ablation
 }
-# (candidate, reference): each pair is compared fold by fold
-COMPARISONS = [("k4", "k1"), ("k4_no_commute", "k4")]
-RESULTS = REPO_ROOT / "results/tdnn"
+# (candidate, reference): each pair is compared fold by fold; each step changes one thing
+COMPARISONS = [
+    ("ffnn", "logistic"),        # does a nonlinear network help?
+    ("k1", "ffnn"),              # do the paid/billed signals (+ history_weeks) help?
+    ("k4", "k1"),                # does 4 weeks of history help?
+    ("k4_no_commute", "k4"),     # does commute time help?
+]
+RESULTS = REPO_ROOT / "results"
 
 # grab a list of the time delayed columns from the past k weeks that we will be using for this model
 def delay_columns(k):
@@ -122,15 +133,16 @@ def make_loader(X, df, shuffle, batch_size=BATCH_SIZE, seed=SEED):
 class TDNNPreprocessor:
     """ Fills blanks and standardizes the inputs. Fit on training households only to prevent leakage"""
 
-    def __init__(self, k, static=STATIC_NUMERIC):
+    def __init__(self, k, static=STATIC_NUMERIC, signals=TIME_VARYING):
         self.k = k
         self.static = static  # the static columns this experiment uses
+        self.signals = signals  # the billing signals that get delay lines
 
     def fit(self, train_df):
         self.stats = {}
 
         # for delay columns use one mean, median, std per feature, from lag1 since this keeps trends in the data
-        for feature in TIME_VARYING:
+        for feature in self.signals:
             self.stats[feature] = self._fit_column(train_df[f"{feature}_lag1"])
 
         # static columns just need median, mean, std
@@ -156,7 +168,7 @@ class TDNNPreprocessor:
 
     def transform(self, df):
         parts = []
-        for feature in TIME_VARYING:
+        for feature in self.signals:
             for j in range(1, self.k + 1):
                 # each lag uses lag1's stats
                 parts.append(self._scale(df[f"{feature}_lag{j}"], feature))
@@ -254,23 +266,25 @@ def calibration_table(y, prob, n_bins=10):
     )
 
 def run_fold(model_table, kfold, repeat, fold, name):
-    k = EXPERIMENTS[name]["k"]
-    static = [c for c in STATIC_NUMERIC if c not in EXPERIMENTS[name]["drop"]]
+    config = EXPERIMENTS[name]
+    k = config["k"]
+    static = [c for c in STATIC_NUMERIC if c not in config["drop"]]
     train_df, val_df, test_df = split_fold(model_table=model_table, kfold=kfold, repeat=repeat, fold=fold)
-    preprocessor = TDNNPreprocessor(k, static).fit(train_df=train_df)
+    preprocessor = TDNNPreprocessor(k, static, config["signals"]).fit(train_df=train_df)
     X_train = preprocessor.transform(train_df)
     train_loader = make_loader(X_train, train_df, shuffle=True)
     val_loader = make_loader(preprocessor.transform(val_df), val_df, shuffle=False)
     test_loader = make_loader(preprocessor.transform(test_df), test_df, shuffle=False)
 
     torch.manual_seed(SEED)
-    model = TDNN(n_inputs=X_train.shape[1])
+    model = TDNN(n_inputs=X_train.shape[1], hidden_dims=config["hidden"])
     model, history, best_epoch = train_tdnn(model=model, train_loader=train_loader, val_loader=val_loader)
 
     prob = predict_proba(model, test_loader)
     y = test_df[LABEL_COLUMN].to_numpy()
     metrics = weekly_metrics(y, prob, train_df[LABEL_COLUMN].mean())
-    metrics.update({"experiment": name, "repeat": repeat, "fold": fold, "k": k, "best_epoch": best_epoch})
+    metrics.update({"experiment": name, "repeat": repeat, "fold": fold, "k": k,
+                    "n_inputs": X_train.shape[1], "best_epoch": best_epoch})
 
     predictions = test_df[[ID_COLUMN, "week_index", LABEL_COLUMN]].copy()
     predictions['prob'] = prob
@@ -314,12 +328,20 @@ def main():
     print(summary.round(4))
     print(paired.round(4))
 
-    RESULTS.mkdir(parents=True, exist_ok=True)
-    fold_metrics.to_csv(RESULTS / "fold_metrics.csv", index=False)
-    summary.to_csv(RESULTS / "summary.csv")
-    paired.to_csv(RESULTS / "paired_comparisons.csv", index=False)
-    pd.concat(all_predictions, ignore_index=True).to_parquet(
-    RESULTS / "test_predictions.parquet", index=False)
+    # each model's results go to its own folder: results/baseline, results/ffnn, results/tdnn
+    predictions = pd.concat(all_predictions, ignore_index=True)
+    for folder in dict.fromkeys(c["folder"] for c in EXPERIMENTS.values()):
+        names = [n for n, c in EXPERIMENTS.items() if c["folder"] == folder]
+        out = RESULTS / folder
+        out.mkdir(parents=True, exist_ok=True)
+        fold_metrics[fold_metrics["experiment"].isin(names)].to_csv(out / "fold_metrics.csv", index=False)
+        summary.loc[names].to_csv(out / "summary.csv")
+        predictions[predictions["experiment"].isin(names)].to_parquet(out / "test_predictions.parquet", index=False)
+
+    # comparisons span models, so they get their own folder
+    (RESULTS / "comparisons").mkdir(parents=True, exist_ok=True)
+    paired.to_csv(RESULTS / "comparisons/paired_comparisons.csv", index=False)
+    summary.to_csv(RESULTS / "comparisons/summary_all_models.csv")
     
 
 if __name__ == "__main__":
