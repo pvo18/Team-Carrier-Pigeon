@@ -55,6 +55,9 @@ BASE_SIGNALS = ["outstanding", "delinquent"]
 EXPERIMENTS = {
     "logistic": {"k": 1, "signals": BASE_SIGNALS, "drop": ["history_weeks"], "hidden": (), "folder": "baseline"},
     "ffnn": {"k": 1, "signals": BASE_SIGNALS, "drop": ["history_weeks"], "hidden": (16, 8), "folder": "ffnn"},
+    # logistic regression with the TDNN's delay-line inputs: separates the inputs from the hidden layers
+    "logistic_k1": {"k": 1, "signals": TIME_VARYING, "drop": [], "hidden": (), "folder": "baseline"},
+    "logistic_k4": {"k": 4, "signals": TIME_VARYING, "drop": [], "hidden": (), "folder": "baseline"},
     "k1": {"k": 1, "signals": TIME_VARYING, "drop": [], "hidden": (16, 8), "folder": "tdnn"},
     "k4": {"k": 4, "signals": TIME_VARYING, "drop": [], "hidden": (16, 8), "folder": "tdnn"},
     "k4_no_commute": {"k": 4, "signals": TIME_VARYING, "drop": ["work_drive_min"], "hidden": (16, 8), "folder": "tdnn"},  # the proposal's commute ablation
@@ -65,6 +68,11 @@ COMPARISONS = [
     ("k1", "ffnn"),              # do the paid/billed signals (+ history_weeks) help?
     ("k4", "k1"),                # does 4 weeks of history help?
     ("k4_no_commute", "k4"),     # does commute time help?
+    # same inputs, linear vs network: do the hidden layers matter once payment data is in?
+    ("logistic_k1", "logistic"),  # do the paid/billed signals help a linear model?
+    ("logistic_k4", "logistic_k1"),  # does 4 weeks of history help a linear model?
+    ("k1", "logistic_k1"),       # hidden layers, 15 inputs
+    ("k4", "logistic_k4"),       # hidden layers, 27 inputs
 ]
 RESULTS = REPO_ROOT / "results"
 

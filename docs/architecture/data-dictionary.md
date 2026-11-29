@@ -23,6 +23,7 @@ What each model actually receives, one row per household-week. "Columns" are the
 | --- | --- | --- | --- |
 | Logistic regression (final) | `src/tdnn.py`, experiment `logistic`, on `data/processed/tdnn/` (2026-11-15 snapshot: 563 households, 176 move-outs) | 9 numeric + `site` = 10, plus `delinquent_missing` | **12** |
 | FFNN 16-8 (final) | `src/tdnn.py`, experiment `ffnn` (same data) | same | **12** |
+| Logistic regression with lags | `src/tdnn.py`, experiments `logistic_k1`, `logistic_k4` (same data) | same inputs as TDNN k = 1 / k = 4 | **15 / 27** |
 | TDNN, window `k` | `src/tdnn.py`, experiments `k1`, `k4`, `k4_no_commute` (same data) | 4·k lags + 8 static + `site` | **4·k + 11** → 15 at k = 1, 27 at k = 4 |
 | *Midterm LR / FFNN (superseded)* | `src/baseline_logistic_regression_torch.py`, `src/ffnn.py` on `data/processed/` (original zip: 444 households, 125 move-outs) | 10 | 11 (no `delinquent_missing`) |
 

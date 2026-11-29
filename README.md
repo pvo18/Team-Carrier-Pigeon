@@ -69,21 +69,23 @@ data/
 
 ```bash
 uv run python src/preprocess_tdnn.py   # checks + model table + folds -> data/processed/tdnn/
-uv run python src/tdnn.py              # all 5 models x 25 folds, ~5 min -> results/
+uv run python src/tdnn.py              # all 7 models x 25 folds, ~7 min -> results/
 uv run python src/plot_tdnn.py         # TDNN figures -> results/tdnn/
 ```
 
-`src/tdnn.py` trains **every model** in the final comparison, not just the TDNN. All five share one pipeline: the same data, the same 25 household folds (seed 42), the same 15% validation households for early stopping, the same training-only median fill and scaling, and the same training settings (unweighted BCE, Adam lr 0.001, weight decay 1e-4, batch 64, patience 20). Each one is an entry in `EXPERIMENTS`:
+`src/tdnn.py` trains **every model** in the final comparison, not just the TDNN. All seven share one pipeline: the same data, the same 25 household folds (seed 42), the same 15% validation households for early stopping, the same training-only median fill and scaling, and the same training settings (unweighted BCE, Adam lr 0.001, weight decay 1e-4, batch 64, patience 20). Each one is an entry in `EXPERIMENTS`:
 
 | Experiment | Model | Inputs | Results folder |
 | --- | --- | --- | --- |
 | `logistic` | Logistic regression (no hidden layer) | 12: the 10 data-dictionary features + `delinquent_missing` (site = 2 inputs) | `results/baseline/` |
 | `ffnn` | Feed-forward network, 16 → 8 | the same 12 | `results/ffnn/` |
+| `logistic_k1` | Logistic regression with the TDNN's k = 1 inputs | 15 | `results/baseline/` |
+| `logistic_k4` | Logistic regression with the TDNN's k = 4 inputs | 27 | `results/baseline/` |
 | `k1` | TDNN, 1 week of billing history | 15: + `paid`/`billed` lag 1, `history_weeks` | `results/tdnn/` |
 | `k4` | TDNN, 4 weeks of billing history | 27 | `results/tdnn/` |
 | `k4_no_commute` | TDNN k = 4 without `work_drive_min` | 26 | `results/tdnn/` |
 
-Each results folder holds `fold_metrics.csv` (one row per fold), `summary.csv` (mean and std over the 25 folds), and `test_predictions.parquet` (every held-out household-week). `results/comparisons/` holds the fold-by-fold paired comparisons and one summary table for all five models.
+Each results folder holds `fold_metrics.csv` (one row per fold), `summary.csv` (mean and std over the 25 folds), and `test_predictions.parquet` (every held-out household-week). `results/comparisons/` holds the fold-by-fold paired comparisons and one summary table for all seven models.
 
 **Older scripts.** `src/preprocess.py`, `src/baseline_logistic_regression_torch.py`, and `src/ffnn.py` are the midterm pipeline: the original 444-household zip, class-weighted loss, no validation set. They still run, but they are **not** used for the final results, and their old outputs have been removed from `results/`. `src/preprocess_tdnn.py` imports its checks and fold builder from `src/preprocess.py`, so keep that file.
 
@@ -102,7 +104,7 @@ src/
 ├── baseline_logistic_regression_torch.py   # midterm logistic regression (not used for final results)
 ├── ffnn.py                 # midterm FFNN (not used for final results)
 ├── preprocess_tdnn.py      # 2026-11-15 snapshot -> data/processed/tdnn (lag windows + splits)
-├── tdnn.py                 # trains all 5 final models (LR, FFNN, TDNN k=1/k=4/no-commute), 25 folds
+├── tdnn.py                 # trains all 7 final models (LR, FFNN, LR with lags k=1/k=4, TDNN k=1/k=4/no-commute), 25 folds
 └── plot_tdnn.py            # TDNN figures: qualitative examples + calibration
 results/
 ├── baseline/               # logistic regression
