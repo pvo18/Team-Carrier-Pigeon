@@ -1,0 +1,37 @@
+{
+  "verification": "Deterministically regenerated; historical results contain no tenant-level keys for direct comparison.",
+  "original_inputs": {
+    "residents.csv": "6f5a2245d9a255e95ec386eeb0e1bad7cd777589a5419412d21131b2b68ab0c1",
+    "weekly_panel.csv": "568f7182da9af760c3599a959900a421928b08059ac77e74528cdfa1ea2b12c7",
+    "invoice_cycles.csv": "e8a5dd815ca57365fcdbbd130c248c486a82d0488c11a0b6c5d9008f965dcac5"
+  },
+  "runner_sha256": "eb9be101734626beac48a21df79454be49664fe4540cb216f56a3993c4093ec1",
+  "split_source_sha256": "38f88ac62f2a7ac2cf6701ee0698cf9e86930f8588fd39676277c822618c28fc",
+  "configuration_sha256": "e60faa741307ee1b241eb6705debe2fe86fca98379c503658e999f900207d228",
+  "historical_metrics_sha256": "ac9ec64704d77c102eee528043ed26b4590f30f58387230680f67f12961755b6",
+  "versions": {
+    "numpy": "2.3.5",
+    "pandas": "2.2.3",
+    "scikit-learn": "1.8.0",
+    "PyYAML": "6.0.3"
+  },
+  "python_version": "3.12.14",
+  "outer_seed": 42,
+  "validation_fraction": 0.2,
+  "inner_seed_formula": "42 + 100 * repeat + outer_fold (zero-based)",
+  "origin_censuses": {
+    "0": {
+      "eligible_tenancies": 563,
+      "observed_events_after_origin": 176
+    },
+    "4": {
+      "eligible_tenancies": 492,
+      "observed_events_after_origin": 161
+    }
+  },
+  "origin_repeat_fold_groups_checked": 50,
+  "historical_result_rows_checked": 900,
+  "outer_assignment_rows": 5275,
+  "split_membership_rows": 26375,
+  "models_fit": 0
+}
