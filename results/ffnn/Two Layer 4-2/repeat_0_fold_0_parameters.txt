@@ -1,0 +1,22 @@
+Team Carrier Pigeon - FFNN Run Parameters
+=============================================
+model_name: FFNN_4x2
+repeat: 0
+fold: 0
+hidden_dims: 4,2
+architecture: input -> 4 -> 2 -> 1
+dropout: 0.2
+epochs: 200
+learning_rate: 0.001
+weight_decay: 0.0
+batch_size: 64
+seed: 42
+household_moveout_threshold: 0.5
+device: cpu
+numeric_features: week_index, outstanding_lag1, delinquent_lag1, rent_to_income_ratio, work_drive_min, prior_home_distance_mi, n_fobs, n_pets, income_monthly_est
+categorical_features: site
+label_column: churned_this_week
+id_column: resident_id
+week_column: week_index
+run_preprocess: False
+save_predictions: False

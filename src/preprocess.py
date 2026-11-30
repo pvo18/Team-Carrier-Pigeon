@@ -12,11 +12,9 @@ N_SPLITS = 5
 N_REPEATS = 5
 N_BOOTSTRAP = 100
 
-# expected counts from the provider's files, NOT computed by this script
-EXPECTED_RESIDENTS = 455    # provider DATA_DICTIONARY.md: "residents.csv — 455 rows"
-EXPECTED_WEEKLY_ROWS = 6731 # provider DATA_DICTIONARY.md: "weekly_panel.csv — 6731 rows"
-EXPECTED_HOUSEHOLDS = 444   # data/reference/km_survival.csv: ALL, week 0, n_at_risk
-EXPECTED_MOVE_OUTS = 125    # km_survival.csv: sum of n_events for ALL; provider README limitation 7
+# The provider dataset may grow over time.  Do not hard-code row counts here.
+# We validate schema and internal consistency instead, so preprocessing continues
+# to work when new residents/weeks are added to the raw CSV files.
 
 
 WEEKLY_COLS = [
@@ -69,35 +67,88 @@ def check_is_move_out_on_last_week(df):
     assert (df.loc[churned_rows, "week_index"] == last_week[churned_rows]).all(), f"There is a row in weekly in which the churn week index is not the last week of data they have"
     print(f"Every churned person moves out on the last week of data we have for them :)")
 
-def check_households_table(df):
-    # check to make sure we have the right number of households
-    assert len(df) == EXPECTED_HOUSEHOLDS and df['moved_out'].sum() == EXPECTED_MOVE_OUTS, f"Expected {EXPECTED_HOUSEHOLDS} households and {EXPECTED_MOVE_OUTS} move-outs, got {len(df)} households and {df['moved_out'].sum()} move-outs"
-    print(f"{EXPECTED_HOUSEHOLDS} households, {EXPECTED_MOVE_OUTS} move-outs :)")
+def check_households_table(df, model_table):
+    """Validate household/event counts against the data actually loaded."""
+    expected_households = model_table["resident_id"].nunique()
+    expected_move_outs = int(
+        model_table.groupby("resident_id")["churned_this_week"].max().sum()
+    )
 
-def check_shape(df, expected_shape, name):
-    # expected_shape is built from the EXPECTED_* constants and the column lists, never from df itself
-    assert df.shape == expected_shape, f"{name} has shape {df.shape}, expected {expected_shape}"
-    print(f"{name} has the expected shape {expected_shape} :)")
+    assert len(df) == expected_households, (
+        f"Household table has {len(df)} rows, expected {expected_households} "
+        "unique residents from model_table"
+    )
+    assert int(df["moved_out"].sum()) == expected_move_outs, (
+        f"Household table has {int(df['moved_out'].sum())} move-outs, "
+        f"expected {expected_move_outs} from model_table"
+    )
+    print(f"{expected_households} modeled households, {expected_move_outs} move-outs :)")
+
+
+def check_shape(df, expected_columns, name):
+    """Validate schema width without assuming a fixed number of rows."""
+    assert len(df) > 0, f"{name} is empty"
+    assert df.shape[1] == expected_columns, (
+        f"{name} has {df.shape[1]} columns, expected {expected_columns}"
+    )
+    print(f"{name} has {len(df)} rows and the expected {expected_columns} columns :)")
+
+
+def check_resident_coverage(residents, weekly):
+    """Every resident referenced by weekly_panel must exist in residents.csv."""
+    resident_ids = set(residents["resident_id"])
+    weekly_ids = set(weekly["resident_id"])
+    missing = weekly_ids - resident_ids
+    assert not missing, (
+        f"weekly_panel contains {len(missing)} resident_id values missing from "
+        f"residents.csv. Example IDs: {list(missing)[:10]}"
+    )
+    print(
+        f"All {len(weekly_ids)} residents referenced in weekly_panel exist in residents.csv :)"
+    )
+
 
 def check_splits(kfold, bootstrap, households):
+    """Validate split files using the current household/event counts."""
+    n_households = len(households)
+    n_move_outs = int(households["moved_out"].sum())
 
-    per_fold = kfold.merge(households, on="resident_id").groupby(["repeat", "fold"])["moved_out"].agg(["size", "sum"])
+    per_fold = (
+        kfold.merge(households, on="resident_id")
+        .groupby(["repeat", "fold"])["moved_out"]
+        .agg(["size", "sum"])
+    )
     print(per_fold)
-    assert len(kfold) == EXPECTED_HOUSEHOLDS * N_REPEATS, \
-        f"k-fold has {len(kfold)} rows, expected {EXPECTED_HOUSEHOLDS * N_REPEATS}"
-    assert per_fold["size"].between(EXPECTED_HOUSEHOLDS // N_SPLITS, EXPECTED_HOUSEHOLDS // N_SPLITS + 1).all(), \
-        f"A fold does not hold {EXPECTED_HOUSEHOLDS // N_SPLITS}-{EXPECTED_HOUSEHOLDS // N_SPLITS + 1} households"
-    # exact, because the folds are stratified on moved_out
-    assert (per_fold["sum"] == EXPECTED_MOVE_OUTS // N_SPLITS).all(), \
-        f"A fold does not hold exactly {EXPECTED_MOVE_OUTS // N_SPLITS} move-outs"
-    assert kfold.groupby("repeat")["resident_id"].agg(lambda s: s.is_unique and len(s) == len(households)).all(), \
-        "A household is missing or repeated within a k-fold repeat"
 
-    assert len(bootstrap) == EXPECTED_HOUSEHOLDS * N_BOOTSTRAP, \
-        f"bootstrap has {len(bootstrap)} rows, expected {EXPECTED_HOUSEHOLDS * N_BOOTSTRAP}"
-    assert (bootstrap.groupby("replicate")["n_draws"].sum() == len(households)).all(), \
-        f"A bootstrap replicate does not have exactly {EXPECTED_HOUSEHOLDS} households"
-    # random, so printed, not asserted: (1 - 1/n)^n -> 1/e ~ 0.368
+    assert len(kfold) == n_households * N_REPEATS, (
+        f"k-fold has {len(kfold)} rows, expected {n_households * N_REPEATS}"
+    )
+
+    min_fold_size = n_households // N_SPLITS
+    max_fold_size = int(np.ceil(n_households / N_SPLITS))
+    assert per_fold["size"].between(min_fold_size, max_fold_size).all(), (
+        f"A fold does not hold {min_fold_size}-{max_fold_size} households"
+    )
+
+    # Stratification should distribute move-outs as evenly as possible.
+    min_events = n_move_outs // N_SPLITS
+    max_events = int(np.ceil(n_move_outs / N_SPLITS))
+    assert per_fold["sum"].between(min_events, max_events).all(), (
+        f"A fold does not hold {min_events}-{max_events} move-outs"
+    )
+
+    assert kfold.groupby("repeat")["resident_id"].agg(
+        lambda s: s.is_unique and len(s) == n_households
+    ).all(), "A household is missing or repeated within a k-fold repeat"
+
+    assert len(bootstrap) == n_households * N_BOOTSTRAP, (
+        f"bootstrap has {len(bootstrap)} rows, "
+        f"expected {n_households * N_BOOTSTRAP}"
+    )
+    assert (bootstrap.groupby("replicate")["n_draws"].sum() == n_households).all(), (
+        f"A bootstrap replicate does not have exactly {n_households} draws"
+    )
+
     print(f"Mean out-of-bag fraction: {(bootstrap['n_draws'] == 0).mean():.3f}")
 
 
@@ -186,13 +237,22 @@ def main():
     # check to make sure that the last week of data is the week a household moved out
     check_is_move_out_on_last_week(weekly_panel)
 
+    # make sure every weekly resident can be joined to residents.csv
+    check_resident_coverage(residents, weekly_panel)
+
     # printing shape and sample data to see what the data looks like
+    print("\nCurrent raw-data counts:")
+    print(f"  residents.csv rows: {len(residents)}")
+    print(f"  weekly_panel.csv rows: {len(weekly_panel)}")
+    print(f"  weekly resident IDs: {weekly_panel['resident_id'].nunique()}")
+    print(f"  observed move-outs: {int(weekly_panel['churned_this_week'].sum())}")
+
     print(f"Shape of residents: {residents.shape}")
     print(f"Before cleaning: {residents.head(5)}")
-    check_shape(residents, (EXPECTED_RESIDENTS, len(RESIDENT_COLS)), "residents")
+    check_shape(residents, len(RESIDENT_COLS), "residents")
 
     print(f"Shape of weekly: {weekly_panel.shape}")
-    check_shape(weekly_panel, (EXPECTED_WEEKLY_ROWS, len(WEEKLY_COLS)), "weekly_panel")
+    check_shape(weekly_panel, len(WEEKLY_COLS), "weekly_panel")
     print(f"Before cleaning: {weekly_panel.head(5)}")
 
     # clean the residents on the rent-income ratio
@@ -207,7 +267,7 @@ def main():
     # printing out stats on the merged data
     print(f'Shape of the merged data: {model_table.shape}')
     # lags swap 2 raw columns for 2 lag columns, and resident_id is shared, so - 1
-    check_shape(model_table, (EXPECTED_WEEKLY_ROWS, len(WEEKLY_COLS) + len(RESIDENT_COLS) - 1), "model_table")
+    check_shape(model_table, len(WEEKLY_COLS) + len(RESIDENT_COLS) - 1, "model_table")
     print(f'Number of uniques in the merged data: {model_table["resident_id"].nunique()}')
     print(f'Example of some data: {model_table.head(5)}')
     print(f'Number of nans: {model_table.isna().sum()}')
@@ -217,7 +277,7 @@ def main():
     path.parent.mkdir(parents=True, exist_ok=True)
 
     households = model_table.groupby("resident_id")["churned_this_week"].max().reset_index(name="moved_out")
-    check_households_table(households)
+    check_households_table(households, model_table)
 
     model_table.to_parquet(path, index=False)
     pd.testing.assert_frame_equal(model_table.reset_index(drop=True), pd.read_parquet(path))

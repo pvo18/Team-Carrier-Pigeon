@@ -79,9 +79,12 @@ from torch.utils.data import DataLoader, TensorDataset
 # the exact same data/ and results/ repository locations.
 from preprocess import PROCESSED, REPO_ROOT, SEED, main as preprocess_main
 
-REPO_ROOT = Path(REPO_ROOT)
-PROCESSED = Path(PROCESSED)
+REPO_ROOT = Path(REPO_ROOT).resolve()
+PROCESSED = Path(PROCESSED).resolve()
 PREPROCESS_FILE = Path(__file__).resolve().with_name("preprocess.py")
+
+# All FFNN outputs are saved here, relative to the repository root.
+FFNN_RESULTS_DIR = REPO_ROOT / "results" / "ffnn"
 
 
 # -----------------------------------------------------------------------------
@@ -214,7 +217,7 @@ class TenantHazardFFNN(nn.Module):
 
         for width in hidden_dims:
             layers.append(nn.Linear(previous_width, width))
-            layers.append(nn.ReLU())
+            layers.append(nn.Tanh())
             if dropout > 0:
                 layers.append(nn.Dropout(dropout))
             previous_width = width
@@ -658,6 +661,54 @@ def save_run_outputs(
 
 
 # -----------------------------------------------------------------------------
+# Run-parameter persistence
+# -----------------------------------------------------------------------------
+def save_run_parameters(
+    args: argparse.Namespace,
+    model_name: str,
+    device_name: str,
+) -> Path:
+    """Save the exact run configuration under <repo>/results/ffnn/.
+
+    This path is based on REPO_ROOT from preprocess.py, so it does not depend
+    on the terminal's current working directory.
+    """
+    FFNN_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+
+    parameters_path = FFNN_RESULTS_DIR / (
+        f"repeat_{args.repeat}_fold_{args.fold}_parameters.txt"
+    )
+
+    lines = [
+        "Team Carrier Pigeon - FFNN Run Parameters",
+        "=" * 45,
+        f"model_name: {model_name}",
+        f"repeat: {args.repeat}",
+        f"fold: {args.fold}",
+        f"hidden_dims: {','.join(map(str, args.hidden_dims))}",
+        f"architecture: {X_architecture(args.hidden_dims)}",
+        f"dropout: {args.dropout}",
+        f"epochs: {args.epochs}",
+        f"learning_rate: {args.learning_rate}",
+        f"weight_decay: {args.weight_decay}",
+        f"batch_size: {args.batch_size}",
+        f"seed: {args.seed}",
+        f"household_moveout_threshold: {HOUSEHOLD_MOVEOUT_THRESHOLD}",
+        f"device: {device_name}",
+        f"numeric_features: {', '.join(NUMERIC_FEATURES)}",
+        f"categorical_features: {', '.join(CATEGORICAL_FEATURES)}",
+        f"label_column: {LABEL_COLUMN}",
+        f"id_column: {ID_COLUMN}",
+        f"week_column: {WEEK_COLUMN}",
+        f"run_preprocess: {args.run_preprocess}",
+        f"save_predictions: {args.save_predictions}",
+    ]
+
+    parameters_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return parameters_path
+
+
+# -----------------------------------------------------------------------------
 # Command-line execution
 # -----------------------------------------------------------------------------
 def parse_hidden_dims(text: str) -> tuple[int, ...]:
@@ -765,7 +816,8 @@ def main() -> None:
         f"dropout={args.dropout:.2f}"
         , flush=True
     )
-    print(f"device: {'cuda' if torch.cuda.is_available() else 'cpu'}", flush=True)
+    device_name = "cuda" if torch.cuda.is_available() else "cpu"
+    print(f"device: {device_name}", flush=True)
 
     trained_model, fitted_preprocessor = train_ffnn(
         train_df,
@@ -821,21 +873,31 @@ def main() -> None:
         print_household_moveout_summary(split_name, hm)
 
     # Always save the comparable metrics and one-row-per-household classifications.
-    output_dir = REPO_ROOT / "results" / "ffnn"
+    output_dir = FFNN_RESULTS_DIR
+    model_name = f"FFNN_{'x'.join(map(str, args.hidden_dims))}"
+
     metrics_path, classification_path = save_run_outputs(
         output_dir=output_dir,
-        model_name=f"FFNN_{'x'.join(map(str, args.hidden_dims))}",
+        model_name=model_name,
         repeat=args.repeat,
         fold=args.fold,
         weekly_results=results,
         household_results=household_results,
         household_predictions=household_predictions,
     )
+
+    parameters_path = save_run_parameters(
+        args=args,
+        model_name=model_name,
+        device_name=device_name,
+    )
+
     print(f"\nSaved metrics to: {metrics_path}", flush=True)
     print(f"Saved household classifications to: {classification_path}", flush=True)
+    print(f"Saved run parameters to: {parameters_path}", flush=True)
 
     if args.save_predictions:
-        output_dir = REPO_ROOT / "results" / "ffnn"
+        output_dir = FFNN_RESULTS_DIR
         output_dir.mkdir(parents=True, exist_ok=True)
 
         weekly = predict_weekly_hazards(
