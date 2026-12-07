@@ -93,6 +93,45 @@ def check_kfold(kfold, households):
     print("k-fold splits check out :)")
 
 
+def dataset_stats(residents, weekly):
+    # the descriptive numbers the paper reports; weekly is the raw panel, before the lags drop same-week columns
+    print("\nDataset stats for the paper:")
+    ids = weekly["resident_id"].unique()
+    print(f"Residents: {len(residents)}, households with weekly rows: {len(ids)}, "
+          f"excluded (no weekly rows): {(~residents['resident_id'].isin(ids)).sum()}")
+
+    sites = weekly.drop_duplicates("resident_id")["site"].value_counts()
+    print("Households per site: " + ", ".join(f"{site} {n}" for site, n in sites.items()))
+
+    # week_start is not in WEEKLY_COLS_TDNN, so read just the move-in weeks here
+    starts = pd.read_csv(SNAPSHOT / "weekly_panel.csv", usecols=["week_index", "week_start"])
+    move_ins = starts.loc[starts["week_index"] == 0, "week_start"]
+    print(f"Weekly rows: {len(weekly):,}, move-in weeks {move_ins.min()} to {move_ins.max()}")
+
+    moved_out = weekly.groupby("resident_id")["churned_this_week"].max()
+    n_mo = moved_out.sum()
+    print(f"Move-outs: {n_mo}, censored: {len(ids) - n_mo} ({(len(ids) - n_mo) / len(ids):.1%}), "
+          f"weekly move-out rate: {weekly['churned_this_week'].mean():.2%}")
+
+    # week_index starts at 0, so weeks observed is the last index + 1
+    weeks_seen = weekly.groupby("resident_id")["week_index"].max() + 1
+    print(f"Weeks observed per household: median {weeks_seen.median():.0f}, max {weeks_seen.max()}")
+
+    # only the households that make it into the model table count here
+    modeled = residents[residents["resident_id"].isin(ids)]
+    print(f"Missing values among the {len(modeled)} modeled households:\n{modeled.isna().sum()[lambda s: s > 0]}")
+
+    no_rent = weekly["delinquent"].isna()
+    print(f"No rent on file: {weekly.loc[no_rent, 'resident_id'].nunique()} households, {no_rent.sum():,} weekly rows")
+
+    # line movers up on their move-out week (their last week) so 0 = move-out week, 1 = the week before, ...
+    movers = weekly[weekly["resident_id"].map(moved_out) == 1]
+    weeks_before = movers.groupby("resident_id")["week_index"].transform("max") - movers["week_index"]
+    paid = movers.groupby(weeks_before)["paid_this_week"].mean()
+    print("Movers' mean paid_this_week: " + ", ".join(f"{k} before ${paid[k]:.0f}" for k in range(MAX_LAG, 0, -1))
+          + f", move-out week ${paid[0]:.0f}")
+
+
 def main():
     residents = load_csv_as_pd(SNAPSHOT / "residents.csv", RESIDENT_COLS)
     weekly_panel = load_csv_as_pd(SNAPSHOT / "weekly_panel.csv", WEEKLY_COLS_TDNN)
@@ -105,6 +144,8 @@ def main():
     check_shape(weekly_panel, (EXPECTED_WEEKLY_ROWS, len(WEEKLY_COLS_TDNN)), "weekly_panel")
 
     clean_rent_income_ratio_renters(residents)
+    # before define_lag_windows, which drops the same-week columns the stats need
+    dataset_stats(residents, weekly_panel)
     weekly_panel = define_lag_windows(weekly_panel)
     model_table = merge_weekly_resdients(weekly=weekly_panel, residents=residents)
 
